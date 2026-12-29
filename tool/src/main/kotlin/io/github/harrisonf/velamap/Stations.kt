@@ -1,43 +1,78 @@
 package io.github.harrisonf.velamap
 
 import kotlinx.serialization.json.*
-import kotlin.math.hypot
+import kotlin.math.*
 import java.net.URL
+import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 
+private fun wrap(x:Double) = ((x+180)%360+360)%360-180
+
 data class Point(val lat:Double,val lon:Double) {
-    fun distance(p:Point) = hypot((lat-p.lat)*111100,(lon-p.lon)*84400)
-    fun shift(east:Double,north:Double) = Point((lat+north/111100).coerceIn(40.51,40.96),(lon+east/84400).coerceIn(-74.16,-73.70))
+    val eastScale get() = 111320.0*cos(Math.toRadians(lat)).coerceAtLeast(.001)
+    fun east(p:Point) = wrap(p.lon-lon)*eastScale
+    fun distance(p:Point) = hypot((lat-p.lat)*111100,east(p))
+    fun shift(east:Double,north:Double) = Point((lat+north/111100).coerceIn(-90.0,90.0),wrap(lon+east/eastScale))
 }
-data class Dock(val id:String,val name:String,val point:Point,val at:Long,val electric:Int?,val classic:Int?,val parking:Int?) {
+data class Network(val id:String,val name:String,val country:String,val point:Point)
+data class Dock(val id:String,val name:String,val point:Point,val at:Long,val electric:Int?,val classic:Int?,val parking:Int?,val total:Int?=null) {
     fun label(now:Long):String? {
-        if (now-at !in -60L..300L || (electric==null && parking==null)) return null
+        if (now-at !in -60L..300L || (electric==null && total==null && parking==null)) return null
+        if(total!=null) return "${total}B  P${parking ?: "–"}"
         return "${electric ?: "–"}E ${classic ?: "–"}C  P${parking ?: "–"}"
     }
 }
-private fun JsonObject.str(key:String) = get(key)?.jsonPrimitive?.contentOrNull
-private fun JsonObject.num(key:String) = str(key)?.toIntOrNull() ?: -1
-private fun JsonObject.rows() = getValue("data").jsonObject.getValue("stations").jsonArray.map { it.jsonObject }
-fun decode(info:String,status:String?):List<Dock> {
-    val feed=status?.let { Json.parseToJsonElement(it).jsonObject }
-    val time=feed?.str("last_updated")?.toLongOrNull() ?: 0
-    val states=feed?.rows()?.associateBy { it.str("station_id") }.orEmpty()
-    return Json.parseToJsonElement(info).jsonObject.rows().mapNotNull { i ->
-        val id=i.str("station_id") ?: return@mapNotNull null
-        val name=i.str("name") ?: return@mapNotNull null
-        val lat=i.str("lat")?.toDoubleOrNull() ?: return@mapNotNull null
-        val lon=i.str("lon")?.toDoubleOrNull() ?: return@mapNotNull null
-        if (lat !in 40.51..40.96 || lon !in -74.16..-73.70) return@mapNotNull null
-        val s=states[id] ?: JsonObject(emptyMap())
-        val installed=s.num("is_installed")==1
-        val bikes=s.num("num_bikes_available")
-        val electric=s.num("num_ebikes_available").takeIf { installed && s.num("is_renting")==1 && it in 0..bikes }
-        val parking=s.num("num_docks_available").takeIf { installed && s.num("is_returning")==1 && it>=0 }
-        Dock(id,name,Point(lat,lon),minOf(time,s.str("last_reported")?.toLongOrNull() ?: 0),electric,electric?.let { bikes-it },parking)
+private fun JsonObject.str(key:String) = (get(key) as? JsonPrimitive)?.contentOrNull
+private fun JsonObject.num(key:String) = str(key)?.toIntOrNull()?.takeIf { it>=0 }
+private fun JsonObject.point():Point? {
+    val lat=str("latitude")?.toDoubleOrNull() ?: return null
+    val lon=str("longitude")?.toDoubleOrNull() ?: return null
+    return Point(lat,lon).takeIf { lat in -90.0..90.0 && lon in -180.0..180.0 }
+}
+private val validId=Regex("[A-Za-z0-9_-]+")
+fun directory(text:String) = Json.parseToJsonElement(text).jsonObject.getValue("networks").jsonArray.mapNotNull {
+    val n=it.jsonObject
+    val id=n.str("id")?.takeIf { validId.matches(it) } ?: return@mapNotNull null
+    val loc=n["location"] as? JsonObject ?: return@mapNotNull null
+    Network(id,"${loc.str("city") ?: ""} · ${n.str("name") ?: id}",loc.str("country") ?: "–",loc.point() ?: return@mapNotNull null)
+}.distinctBy { it.id }.sortedBy { it.name }
+
+private fun timestamp(raw:String?):Long? {
+    val value=raw ?: return null
+    value.toLongOrNull()?.let { return if(it>100000000000L) it/1000 else it }
+    val iso=value.replace("+00:00Z","Z")
+    return runCatching { Instant.parse(if(iso.length==19) iso+"Z" else iso).epochSecond }.getOrNull()
+}
+fun decode(text:String):List<Dock> {
+    val network=Json.parseToJsonElement(text).jsonObject.getValue("network").jsonObject
+    return listOf("stations","vehicles").flatMap { type ->
+        (network[type] as? JsonArray).orEmpty().mapNotNull { item ->
+            val row=item as? JsonObject ?: return@mapNotNull null
+            val pos=row.point() ?: return@mapNotNull null
+            val id=type+ (row.str("id") ?: return@mapNotNull null)
+            val extra=row["extra"] as? JsonObject ?: JsonObject(emptyMap())
+            fun off(key:String)=extra.str(key) in listOf("0","false")
+            if(off("installed") || off("online")) return@mapNotNull null
+            val at=timestamp(row.str("timestamp")) ?: 0L
+            val reported=minOf(at,timestamp(extra.str("last_updated")) ?: at)
+            if(type=="vehicles") {
+                val kind=row.str("kind")
+                if(kind !in listOf("bike","ebike")) return@mapNotNull null
+                val electric=if(kind=="ebike") 1 else 0
+                return@mapNotNull Dock(id,if(electric==1) "E-bike" else "Bike",pos,reported,electric,1-electric,null)
+            }
+            val locked=extra.str("locked") in listOf("true","1")
+            val bikes=row.num("free_bikes")?.takeUnless { locked || off("renting") }
+            val electric=extra.num("ebikes")?.takeIf { bikes!=null && it<=bikes }
+            val parking=row.num("empty_slots")?.takeUnless { locked || off("returning") }
+            Dock(id,row.str("name") ?: "Station",pos,reported,electric,electric?.let { bikes!!-it },parking,bikes?.takeIf { electric==null })
+        }
     }.distinctBy { it.id }
 }
-internal fun fetch(kind:String):String {
-    val c=URL("https://gbfs.lyft.com/gbfs/1.1/bkn/en/station_$kind.json").openConnection() as HttpsURLConnection
-    c.connectTimeout=10000; c.readTimeout=15000
+internal fun fetch(id:String?=null):String {
+    require(id==null || validId.matches(id))
+    val suffix=id?.let { "/$it" } ?: ""
+    val c=URL("https://api.citybik.es/v2/networks$suffix").openConnection() as HttpsURLConnection
+    c.connectTimeout=10000; c.readTimeout=20000
     try { return c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
 }

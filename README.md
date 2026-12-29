@@ -1,13 +1,13 @@
-# Vela Map with City Bike
+# Vela Map with Bike Share
 
-A north-up bike station map for Light Phone III. Explore New York City, Jersey City and Hoboken on a distance grid. This standalone Light SDK tool is not the full Android navigation app. No street basemap, turn-by-turn directions, Miami service, rentals or payments. Independent project, not sponsored by or affiliated with the operator, Light or the Vela Maps project.
+Explore bike share around the world on Light Phone III using [CityBikes](https://citybik.es/) ([API](https://docs.citybik.es/api/)). Cities opens a country and network list. Locate uses the nearest network center within 80 km when a fresh fix is available. For overlapping networks choose manually. Without GPS the map starts in Midtown Manhattan. Pan, pinch, zoom or tap a point. The grid is north-up, with straight-line distances, not streets, routes, rentals or payments.
 
-Drag or pinch the map, use +/−, or tap a station dot to center it. The ring marks the selected station or closest station to the center. E = electric bikes, C = classic bikes, P = free return docks. A dash means unavailable, not zero. Data refreshes approximately once a minute while visible. Reports older than five minutes lose their counts. Distance is straight-line, not a walking route.
+E = electric bikes, C = classic bikes, B = total when no breakdown is supplied, P = free return docks. A dash means unknown, not zero. Counts older than five minutes are hidden. Refreshes about once a minute while visible. Coverage, station status and availability depend on the provider. The directory includes systems without usable bike data. Mobile bike positions are shown when reported; scooters are excluded.
 
-**Locate** requests optional precise location from LightOS. A cross indicates your current position. Without a fresh regional fix, use the map manually; NYC returns to Midtown. The device downloads the [regional public feeds](https://gbfs.citibikenyc.com/gbfs/gbfs.json) directly from gbfs.lyft.com over HTTPS. This exposes ordinary connection metadata such as IP address, not phone coordinates in the query. No accounts, ads, tracking, analytics, location storage or developer backend. Network required. [Data terms](https://citibikenyc.com/data-sharing-policy).
+The phone requests the directory and selected network from api.citybik.es. CityBikes sees ordinary connection information and the network selected, which can reveal the general area. GPS coordinates stay on device. No accounts, developer server, analytics, ads or location history. Internet required. Independent project, not affiliated with Light, Vela Maps or bike operators.
 
 ## Build
 
-Use JDK 17 and the Android SDK. In a fresh checkout of [Light SDK 0.4.8](https://github.com/lightphone/light-sdk/tree/18f7a348894666d300b413fdd96f77cf19b5e508), replace the sample `tool/` directory with this repository’s `tool/` directory. Keep the SDK root properties. Run `./gradlew :tool:testDebugUnitTest :tool:assembleDebug :tool:assembleRelease`. For the additional live-feed test, set `VELA_TEST_FEED` to a folder containing recent operator `information.json` and `status.json` snapshots. Do not commit them. Release output is unsigned; Light handles production signing.
+Use JDK 17 and the Android SDK. In a fresh checkout of [Light SDK 0.4.8](https://github.com/lightphone/light-sdk/tree/18f7a348894666d300b413fdd96f77cf19b5e508), replace the sample `tool/` directory with this repository’s `tool/` directory. Keep the SDK root properties. Run `./gradlew :tool:testDebugUnitTest :tool:assembleDebug :tool:assembleRelease`. Set `VELA_NETWORK_TEST=yes` to exercise current feeds. Light signs production builds.
 
-License: MIT. SDK scaffolding by The Light Phone. Operator data is not distributed with the source.
+MIT license for code only. SDK scaffolding by The Light Phone. No operator data bundled.

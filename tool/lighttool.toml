@@ -1,8 +1,8 @@
 [tool]
 id = "io.github.harrisonf.velamap"
-label = "Vela Map with City Bike"
-versionCode = 1
-versionName = "1.0.0"
+label = "Vela Map with Bike Share"
+versionCode = 2
+versionName = "1.1.0"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"]
 capabilities = []
 serverPackage = "com.lightos"
